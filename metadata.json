@@ -1,0 +1,8 @@
+{
+  "name": "Remix THDRetroCade",
+  "description": "Retro Emulator",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
