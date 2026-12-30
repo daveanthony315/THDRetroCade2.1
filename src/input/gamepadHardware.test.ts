@@ -5,7 +5,9 @@ import {
   decodeGamepadAxisDpad,
   decodePovHatValue,
   formatGamepadInputBinding,
+  isFullscreenComboActive,
   resolveGamepadPortRole,
+  shouldAutoFullscreenForGamepads,
 } from './gamepadHardware.ts';
 
 test('classifyGamepadHardware identifies Twin USB, 2.4 GHz wireless, and standard HID controllers', () => {
@@ -37,6 +39,12 @@ test('classifyGamepadHardware identifies Twin USB, 2.4 GHz wireless, and standar
   assert.equal(wirelessXinput.kind, 'wireless_24ghz');
   assert.equal(wirelessXinput.recommendedProfileId, 'profile_standard');
   assert.equal(wirelessXinput.isNonStandard, false);
+
+  const vendor24g = classifyGamepadHardware(
+    'Controller (Vendor: 2dc8 Product: 3106)',
+    'standard',
+  );
+  assert.equal(vendor24g.kind, 'wireless_24ghz');
 });
 
 test('decodePovHatValue decodes 8-way Chrome/Windows HID hat switch and ignores neutral rest value', () => {
@@ -135,4 +143,33 @@ test('resolveGamepadPortRole pairs Twin USB pads to P1 and P2 and respects mirro
     'Axis 0 (-)',
   );
   assert.equal(formatGamepadInputBinding(9), 'Button 9');
+});
+
+test('shouldAutoFullscreenForGamepads and isFullscreenComboActive handle 2.4 GHz fullscreen rules', () => {
+  assert.equal(
+    shouldAutoFullscreenForGamepads(
+      [{ role: 'p1', hardwareKind: 'wireless_24ghz' }],
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldAutoFullscreenForGamepads(
+      [{ role: 'off', hardwareKind: 'wireless_24ghz' }],
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldAutoFullscreenForGamepads(
+      [{ role: 'p1', hardwareKind: 'wireless_24ghz' }],
+      false,
+    ),
+    false,
+  );
+  assert.equal(shouldAutoFullscreenForGamepads([], true), false);
+
+  assert.equal(isFullscreenComboActive(new Set(['SELECT', 'R1'])), true);
+  assert.equal(isFullscreenComboActive(new Set(['SELECT', 'START'])), false);
+  assert.equal(isFullscreenComboActive(new Set(['R1'])), false);
 });

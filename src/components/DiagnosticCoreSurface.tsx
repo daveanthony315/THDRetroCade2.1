@@ -47,8 +47,15 @@ import {
   ArcadeControl,
   ControlBinding,
   formatKeyboardCode,
+  GAMEPAD_SETTINGS_EVENT,
+  GamepadSettings,
+  loadGamepadSettings,
   useLiveControllerInput,
 } from '../input/controllerInput';
+import {
+  isFullscreenComboActive,
+  shouldAutoFullscreenForGamepads,
+} from '../input/gamepadHardware';
 import {
   isNativeAndroid,
   loadBackendSettings,
@@ -243,6 +250,11 @@ export function DiagnosticCoreSurface({
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [landscapeMode, setLandscapeMode] = useState(false);
   const [showSaveDrawer, setShowSaveDrawer] = useState(false);
+  const [fillViewportScreen, setFillViewportScreen] = useState(false);
+  const [fullscreenHudVisible, setFullscreenHudVisible] = useState(true);
+  const [gamepadSettings, setGamepadSettings] = useState<GamepadSettings>(() =>
+    loadGamepadSettings(),
+  );
   const [viewportMetrics, setViewportMetrics] = useState(() => ({
     wide:
       typeof window !== 'undefined'
@@ -290,6 +302,10 @@ export function DiagnosticCoreSurface({
   const prevAPressedRef = useRef(false);
   const sessionPlaySecondsRef = useRef(0);
   const initialPlaySecondsRef = useRef(game?.playTimeSeconds ?? 0);
+  const userExitedFullscreenRef = useRef(false);
+  const prevConnectedPadCountRef = useRef(0);
+  const prevFullscreenComboRef = useRef(false);
+  const hudHideTimerRef = useRef<number | null>(null);
 
   const isRunningCore =
     surfaceMode === 'nes_core' ||
@@ -484,12 +500,12 @@ export function DiagnosticCoreSurface({
     };
   }, []);
 
-  const enterFullScreen = useCallback(async () => {
-    setIsFullScreen(true);
-    void setAndroidImmersiveFullscreen(true);
+  const requestNativeBrowserFullscreen = useCallback(async () => {
     const el = surfaceContainerRef.current as
       | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
       | null;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
     try {
       if (el?.requestFullscreen) {
         await el.requestFullscreen();
@@ -497,14 +513,24 @@ export function DiagnosticCoreSurface({
         await el.webkitRequestFullscreen();
       }
     } catch {
-      // Fallback gracefully to edge-to-edge viewport fullscreen in iframes / iOS Safari
+      // Fallback gracefully to edge-to-edge viewport fullscreen in iframes / before user gesture / iOS Safari
     }
   }, []);
 
+  const enterFullScreen = useCallback(async () => {
+    userExitedFullscreenRef.current = false;
+    setIsFullScreen(true);
+    setFullscreenHudVisible(true);
+    void setAndroidImmersiveFullscreen(true);
+    await requestNativeBrowserFullscreen();
+  }, [requestNativeBrowserFullscreen]);
+
   const exitFullScreen = useCallback(async () => {
+    userExitedFullscreenRef.current = true;
     setIsFullScreen(false);
     setLandscapeMode(false);
     setShowSaveDrawer(false);
+    setFullscreenHudVisible(true);
     void setAndroidImmersiveFullscreen(false);
     const doc = document as Document & {
       webkitExitFullscreen?: () => Promise<void> | void;
@@ -535,6 +561,149 @@ export function DiagnosticCoreSurface({
       void enterFullScreen();
     }
   }, [enterFullScreen, exitFullScreen, isFullScreen]);
+
+  // Keep gamepad settings in sync if changed in Controls
+  useEffect(() => {
+    const onSettingsChanged = (ev: Event) => {
+      const custom = ev as CustomEvent<GamepadSettings>;
+      setGamepadSettings(custom.detail ?? loadGamepadSettings());
+    };
+    window.addEventListener(GAMEPAD_SETTINGS_EVENT, onSettingsChanged);
+    return () =>
+      window.removeEventListener(GAMEPAD_SETTINGS_EVENT, onSettingsChanged);
+  }, []);
+
+  // Auto-enter unobstructed full-screen emulation & hide touch overlay when a 2.4 GHz or physical controller connects
+  useEffect(() => {
+    const count = connectedGamepads.length;
+    const newlyConnected = count > prevConnectedPadCountRef.current;
+    prevConnectedPadCountRef.current = count;
+
+    if (newlyConnected) {
+      userExitedFullscreenRef.current = false;
+    }
+
+    if (!isRunningCore) return;
+
+    const eligible = shouldAutoFullscreenForGamepads(
+      connectedGamepads,
+      gamepadSettings.autoFullscreenOnController,
+    );
+    if (!eligible) return;
+
+    const cfg = loadBackendSettings();
+    if (cfg.showTouchControls !== 'always') {
+      setShowTouchPad(false);
+    }
+
+    if (!isFullScreen && !userExitedFullscreenRef.current) {
+      const has24Ghz = connectedGamepads.some(
+        (p) => p.hardwareKind === 'wireless_24ghz',
+      );
+      const hasTwinUsb = connectedGamepads.some(
+        (p) => p.hardwareKind === 'twin_usb',
+      );
+      void enterFullScreen();
+      flashStatus(
+        has24Ghz
+          ? '2.4 GHz Fullscreen Emulation · SELECT + R1 to toggle'
+          : hasTwinUsb
+            ? 'Twin USB Fullscreen Emulation · SELECT + R1 to toggle'
+            : 'Controller Fullscreen Emulation · SELECT + R1 to toggle',
+      );
+    }
+  }, [
+    isRunningCore,
+    connectedGamepads,
+    gamepadSettings.autoFullscreenOnController,
+    isFullScreen,
+    enterFullScreen,
+    flashStatus,
+  ]);
+
+  // Couch-friendly 2.4 GHz / USB controller hotkey: SELECT + R1 toggles Full-Screen Emulation
+  useEffect(() => {
+    if (!isRunningCore) {
+      prevFullscreenComboRef.current = false;
+      return;
+    }
+    const comboActive =
+      isFullscreenComboActive(gamepadP1Controls) ||
+      isFullscreenComboActive(gamepadP2Controls);
+    if (comboActive && !prevFullscreenComboRef.current) {
+      if (isFullScreen) {
+        void exitFullScreen();
+        flashStatus('Windowed Emulation · SELECT + R1 for Fullscreen');
+      } else {
+        void enterFullScreen();
+        flashStatus('Fullscreen Emulation · SELECT + R1 to exit');
+      }
+    }
+    prevFullscreenComboRef.current = comboActive;
+  }, [
+    isRunningCore,
+    gamepadP1Controls,
+    gamepadP2Controls,
+    isFullScreen,
+    enterFullScreen,
+    exitFullScreen,
+    flashStatus,
+  ]);
+
+  const clearHudTimer = useCallback(() => {
+    if (hudHideTimerRef.current !== null) {
+      window.clearTimeout(hudHideTimerRef.current);
+      hudHideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealFullscreenHud = useCallback(() => {
+    if (!isFullScreen) return;
+    setFullscreenHudVisible(true);
+    clearHudTimer();
+    const pausedNow =
+      surfaceMode === 'nes_core' || surfaceMode === 'libretro_wasm'
+        ? nesPausedRef.current
+        : machineRef.current.phase === 'PAUSED';
+    if (!pausedNow && !showSaveDrawer && !nesLoading && !nesError) {
+      hudHideTimerRef.current = window.setTimeout(() => {
+        setFullscreenHudVisible(false);
+      }, 2600);
+    }
+  }, [
+    clearHudTimer,
+    isFullScreen,
+    nesError,
+    nesLoading,
+    showSaveDrawer,
+    surfaceMode,
+  ]);
+
+  useEffect(() => {
+    const pausedNow =
+      surfaceMode === 'nes_core' || surfaceMode === 'libretro_wasm'
+        ? nesPaused
+        : hudSnapshot.phase === 'PAUSED';
+    if (!isFullScreen || pausedNow || showSaveDrawer || nesLoading || nesError) {
+      clearHudTimer();
+      setFullscreenHudVisible(true);
+      return;
+    }
+    clearHudTimer();
+    hudHideTimerRef.current = window.setTimeout(() => {
+      setFullscreenHudVisible(false);
+    }, 2600);
+    return clearHudTimer;
+  }, [
+    clearHudTimer,
+    hudSnapshot.phase,
+    isFullScreen,
+    nesError,
+    nesLoading,
+    nesPaused,
+    showSaveDrawer,
+    surfaceMode,
+  ]);
 
   const toggleLandscapeMode = useCallback(async () => {
     if (landscapeMode) {
@@ -1678,22 +1847,35 @@ export function DiagnosticCoreSurface({
       role="dialog"
       aria-modal="true"
       aria-labelledby="core-surface-title"
+      onPointerMove={revealFullscreenHud}
       onPointerDown={() => {
+        revealFullscreenHud();
         nesSessionRef.current?.unlockAudio();
         wasmSessionRef.current?.unlockAudio();
+        if (isFullScreen) {
+          void requestNativeBrowserFullscreen();
+        }
       }}
     >
       <div
         className={
           isImmersiveLayout
-            ? 'w-full h-full flex flex-col bg-[#05030D] overflow-hidden'
+            ? 'w-full h-full flex flex-col bg-black relative overflow-hidden'
             : 'w-full max-w-6xl bg-[#0D0822]/95 border border-fuchsia-400/55 rounded-2xl overflow-hidden shadow-[0_0_40px_rgba(176,66,255,0.28)] my-auto'
         }
       >
-        {/* Top Emulator Controls Bar */}
+        {/* Top Emulator Controls Bar — Auto-Hides Cleanly in Full-Screen Emulation */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-400/30 bg-[#09051A]/95 ${
-            isImmersiveLayout ? 'px-3 py-1.5 shrink-0' : 'px-4 sm:px-5 py-3'
+          className={`flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-400/30 bg-[#09051A]/92 backdrop-blur-md transition-all duration-200 ${
+            isFullScreen
+              ? `absolute top-0 inset-x-0 z-30 px-3 py-1.5 ${
+                  fullscreenHudVisible
+                    ? 'translate-y-0 opacity-100'
+                    : '-translate-y-full opacity-0 pointer-events-none'
+                }`
+              : isImmersiveLayout
+                ? 'px-3 py-1.5 shrink-0'
+                : 'px-4 sm:px-5 py-3'
           }`}
         >
           <div className="min-w-0 flex-1">
@@ -1789,11 +1971,31 @@ export function DiagnosticCoreSurface({
                 <span className="hidden sm:inline">
                   {connectedGamepads.some((p) => p.role === 'p2')
                     ? 'P1 + P2 Pads'
-                    : connectedGamepads.length > 1
-                      ? `${connectedGamepads.length} Pads`
-                      : 'Pad Ready'}
+                    : connectedGamepads.some(
+                          (p) => p.hardwareKind === 'wireless_24ghz',
+                        )
+                      ? '2.4 GHz Pad'
+                      : connectedGamepads.length > 1
+                        ? `${connectedGamepads.length} Pads`
+                        : 'Pad Ready'}
                 </span>
               </span>
+            )}
+
+            {isFullScreen && (
+              <button
+                type="button"
+                onClick={() => setFillViewportScreen((v) => !v)}
+                aria-pressed={fillViewportScreen}
+                aria-label="Toggle stretch to fill screen"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 ${
+                  fillViewportScreen
+                    ? 'tab-3d-active'
+                    : 'retro-btn-cobalt text-slate-200'
+                }`}
+              >
+                <span>{fillViewportScreen ? 'Fill: ON' : 'Fit Aspect'}</span>
+              </button>
             )}
 
             <button
@@ -1906,27 +2108,45 @@ export function DiagnosticCoreSurface({
         >
           <div
             className={
-              isImmersiveLayout
-                ? 'flex-1 min-h-0 w-full bg-black relative flex flex-col items-center justify-center overflow-hidden p-1.5 sm:p-3 gap-2'
-                : 'lg:col-span-7 bg-[#060312] p-3 sm:p-5 flex flex-col items-center justify-center gap-4'
+              isFullScreen
+                ? `flex-1 min-h-0 w-full h-full bg-black relative flex flex-col items-center justify-center overflow-hidden ${
+                    fullscreenHudVisible ? 'p-1 sm:p-2' : 'p-0'
+                  }`
+                : isImmersiveLayout
+                  ? 'flex-1 min-h-0 w-full bg-black relative flex flex-col items-center justify-center overflow-hidden p-1.5 sm:p-3 gap-2'
+                  : 'lg:col-span-7 bg-[#060312] p-3 sm:p-5 flex flex-col items-center justify-center gap-4'
             }
           >
             {/* Video Canvas Bezel — Never Unmounted Across Fullscreen / Landscape Transitions */}
             <div
-              style={{
-                aspectRatio:
-                  displayPrefs.aspectRatio === '16:9' ? '16 / 9' : '4 / 3',
-              }}
+              style={
+                isFullScreen && fillViewportScreen
+                  ? undefined
+                  : {
+                      aspectRatio:
+                        displayPrefs.aspectRatio === '16:9' ? '16 / 9' : '4 / 3',
+                    }
+              }
               className={
-                isImmersiveLayout
-                  ? `relative overflow-hidden rounded-xl border-2 border-fuchsia-500/45 bg-black shadow-[0_0_32px_rgba(0,240,255,0.16)] max-w-full max-h-full ${
-                      viewportMetrics.wide ? 'h-full w-auto' : 'w-full h-auto'
-                    }`
-                  : `relative w-full overflow-hidden rounded-xl border-[4px] border-fuchsia-500/55 bg-black shadow-[0_0_28px_rgba(176,66,255,0.22)] ${
-                      displayPrefs.aspectRatio === '16:9'
-                        ? ''
-                        : 'max-w-[640px]'
-                    }`
+                isFullScreen
+                  ? fillViewportScreen
+                    ? 'relative overflow-hidden bg-black w-full h-full'
+                    : `relative overflow-hidden bg-black max-w-full max-h-full ${
+                        fullscreenHudVisible
+                          ? 'rounded-lg border border-fuchsia-500/35'
+                          : 'rounded-none border-0'
+                      } ${
+                        viewportMetrics.wide ? 'h-full w-auto' : 'w-full h-auto'
+                      }`
+                  : isImmersiveLayout
+                    ? `relative overflow-hidden rounded-xl border-2 border-fuchsia-500/45 bg-black shadow-[0_0_32px_rgba(0,240,255,0.16)] max-w-full max-h-full ${
+                        viewportMetrics.wide ? 'h-full w-auto' : 'w-full h-auto'
+                      }`
+                    : `relative w-full overflow-hidden rounded-xl border-[4px] border-fuchsia-500/55 bg-black shadow-[0_0_28px_rgba(176,66,255,0.22)] ${
+                        displayPrefs.aspectRatio === '16:9'
+                          ? ''
+                          : 'max-w-[640px]'
+                      }`
               }
             >
               {surfaceMode === 'nes_core' ? (

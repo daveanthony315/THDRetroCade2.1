@@ -52,6 +52,7 @@ export interface ControllerProfile {
 export interface GamepadSettings {
   deadzone: number;
   mirrorAllToP1: boolean;
+  autoFullscreenOnController: boolean;
   portOverrides: Record<number, GamepadPortRole>;
 }
 
@@ -62,6 +63,7 @@ export type RawGamepadInputCapture =
 export const DEFAULT_GAMEPAD_SETTINGS: GamepadSettings = {
   deadzone: 0.42,
   mirrorAllToP1: false,
+  autoFullscreenOnController: true,
   portOverrides: {},
 };
 
@@ -355,6 +357,10 @@ export function loadGamepadSettings(): GamepadSettings {
         ? Math.max(0.2, Math.min(0.75, parsed.deadzone))
         : DEFAULT_GAMEPAD_SETTINGS.deadzone;
     const mirrorAllToP1 = Boolean(parsed.mirrorAllToP1);
+    const autoFullscreenOnController =
+      typeof parsed.autoFullscreenOnController === 'boolean'
+        ? parsed.autoFullscreenOnController
+        : DEFAULT_GAMEPAD_SETTINGS.autoFullscreenOnController;
     const portOverrides: Record<number, GamepadPortRole> = {};
     if (parsed.portOverrides && typeof parsed.portOverrides === 'object') {
       for (const [k, v] of Object.entries(parsed.portOverrides)) {
@@ -368,7 +374,12 @@ export function loadGamepadSettings(): GamepadSettings {
         }
       }
     }
-    return { deadzone, mirrorAllToP1, portOverrides };
+    return {
+      deadzone,
+      mirrorAllToP1,
+      autoFullscreenOnController,
+      portOverrides,
+    };
   } catch {
     return { ...DEFAULT_GAMEPAD_SETTINGS, portOverrides: {} };
   }

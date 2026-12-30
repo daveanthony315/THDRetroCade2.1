@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Gamepad2,
   Keyboard,
+  Maximize2,
   Plus,
   Radio,
   RefreshCw,
@@ -150,6 +151,13 @@ export function ControllerMapper({
     updateGamepadSettings({
       ...gamepadSettings,
       mirrorAllToP1: mirror,
+    });
+  };
+
+  const handleToggleAutoFullscreen = () => {
+    updateGamepadSettings({
+      ...gamepadSettings,
+      autoFullscreenOnController: !gamepadSettings.autoFullscreenOnController,
     });
   };
 
@@ -669,6 +677,33 @@ export function ControllerMapper({
                   Swap P1 ↔ P2
                 </button>
               )}
+            </div>
+
+            {/* 2.4 GHz / Controller Auto Full-Screen Emulation Toggle */}
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg retro-panel-deep">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Maximize2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  Auto Full-Screen Emulation
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-300 leading-snug">
+                  Launches edge-to-edge fullscreen when a 2.4 GHz or USB controller connects. Press{' '}
+                  <span className="font-mono text-amber-200">SELECT + R1</span> in-game to toggle.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={gamepadSettings.autoFullscreenOnController}
+                onClick={handleToggleAutoFullscreen}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  gamepadSettings.autoFullscreenOnController
+                    ? 'bg-cyan-400 text-[#090D22] border-cyan-300'
+                    : 'bg-[#090D22] text-slate-300 border-white/[0.15] hover:text-white'
+                }`}
+              >
+                {gamepadSettings.autoFullscreenOnController ? 'ON' : 'OFF'}
+              </button>
             </div>
 
             <div className="space-y-2.5">

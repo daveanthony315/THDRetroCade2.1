@@ -55,7 +55,9 @@ const TWIN_USB_PATTERNS = [
 const WIRELESS_24GHZ_PATTERNS = [
   /2\.4\s*g(?:hz)?/i,
   /2\.4g/i,
+  /\b2\.4\b/i,
   /\brf\b/i,
+  /dongle/i,
   /shanwan/i,
   /retro-?bit/i,
   /8bitdo/i,
@@ -69,6 +71,10 @@ const WIRELESS_24GHZ_PATTERNS = [
   /betop/i,
   /qrd/i,
   /x-?box\s*360\s*wireless/i,
+  /vendor:\s*2dc8/i,
+  /vendor:\s*2563/i,
+  /045e[:_-]0291/i,
+  /045e[:_-]0719/i,
   /usb\s*gamepad/i,
   /usb,\s*2-axis/i,
 ];
@@ -278,4 +284,32 @@ export function formatGamepadInputBinding(
     return `Axis ${axis.index} (${axis.direction < 0 ? '-' : '+'})`;
   }
   return `Button ${buttonIndex}`;
+}
+
+export interface FullscreenEligibleGamepad {
+  role: GamepadPortRole;
+  hardwareKind: GamepadHardwareKind;
+}
+
+/**
+ * Determines whether full-screen emulation should engage automatically for connected controllers.
+ * Works for 2.4 GHz wireless dongles (in both D-Input and X-Input modes), Twin USB adapters,
+ * and standard HID gamepads whenever at least one active (non-disabled) pad is connected.
+ */
+export function shouldAutoFullscreenForGamepads(
+  pads: ReadonlyArray<FullscreenEligibleGamepad>,
+  autoFullscreenEnabled: boolean,
+): boolean {
+  if (!autoFullscreenEnabled) return false;
+  return pads.some((pad) => pad.role !== 'off');
+}
+
+/**
+ * Returns true when the couch-friendly controller hotkey (SELECT + R1) is held simultaneously
+ * to toggle full-screen emulation without needing a keyboard or mouse.
+ */
+export function isFullscreenComboActive(
+  controls: ReadonlySet<string>,
+): boolean {
+  return controls.has('SELECT') && controls.has('R1');
 }
