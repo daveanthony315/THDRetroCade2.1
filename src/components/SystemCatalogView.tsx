@@ -41,6 +41,11 @@ import {
   GitHubRomCatalogItem,
   streamGitHubRepoRom,
 } from '../data/githubRepo';
+import {
+  DriveAuthExpiredError,
+  GoogleDriveRomItem,
+  streamGoogleDriveRom,
+} from '../data/googleDrive';
 import { getCoreForSystem, isCoreRunnable } from '../emulation/emulatorCore';
 import { resolveApiUrl } from '../platform/androidBridge';
 
@@ -53,6 +58,9 @@ interface SystemCatalogViewProps {
   githubConfig?: GitHubRepoConfig;
   githubToken?: string;
   githubItems?: GitHubRomCatalogItem[];
+  driveItems?: GoogleDriveRomItem[];
+  driveAccessToken?: string | null;
+  onDriveAuthExpired?: (message?: string) => void;
   onlineCatalogItems?: EmuDeckHomebrewItem[];
   onlineCatalogLoading?: boolean;
   onLaunchGame: (game: GameEntry) => void;
@@ -81,6 +89,7 @@ interface SystemTitleItem {
   installedGame: GameEntry | null;
   vaultItem: EmuDeckHomebrewItem | null;
   githubItem: GitHubRomCatalogItem | null;
+  driveItem: GoogleDriveRomItem | null;
   pdromsItem: PdromsFeedItem | null;
   notes: string;
 }
@@ -116,6 +125,9 @@ export function SystemCatalogView({
   githubConfig = DEFAULT_GITHUB_REPO,
   githubToken,
   githubItems = [],
+  driveItems = [],
+  driveAccessToken = null,
+  onDriveAuthExpired,
   onlineCatalogItems,
   onlineCatalogLoading,
   onLaunchGame,
@@ -173,12 +185,13 @@ export function SystemCatalogView({
       const hasOwned = games.some((g) => g.systemId === sys.id);
       const hasVault = emuItems.some((item) => item.systemId === sys.id);
       const hasGithub = githubItems.some((item) => item.systemId === sys.id);
-      return hasOwned || hasVault || hasGithub;
+      const hasDrive = driveItems.some((item) => item.systemId === sys.id);
+      return hasOwned || hasVault || hasGithub || hasDrive;
     });
     return withTitles.length > 0
       ? withTitles
       : SYSTEM_CATALOG.filter((sys) => isCoreRunnable(sys.id));
-  }, [games, emuItems, githubItems]);
+  }, [games, emuItems, githubItems, driveItems]);
 
   const system = useMemo(() => {
     const found = activeSystems.find((s) => s.id === selectedSystemId);
@@ -258,10 +271,11 @@ export function SystemCatalogView({
   );
   const hasVerifiedBios = systemBios.some((b) => b.status === 'verified');
 
-  // Unified deduplicated list of online catalog titles + GitHub repo ROMs + user-imported local files
+  // Unified deduplicated list of online catalog titles + Google Drive + GitHub repo ROMs + user-imported local files
   const allTitles = useMemo<SystemTitleItem[]>(() => {
     const vaultItems = emuItems.filter((item) => item.systemId === system.id);
     const repoItems = githubItems.filter((item) => item.systemId === system.id);
+    const gdriveItems = driveItems.filter((item) => item.systemId === system.id);
     const list: SystemTitleItem[] = [];
     const seenNorm = new Set<string>();
     const hasPrivateToken = Boolean(githubToken?.trim());
@@ -282,13 +296,18 @@ export function SystemCatalogView({
           (r) => normalizeGameTitleKey(r.title || r.fileName) === normKey,
         ) ?? null;
 
+      const matchedDrive =
+        gdriveItems.find(
+          (d) => normalizeGameTitleKey(d.title || d.fileName) === normKey,
+        ) ?? null;
+
       const originalArtUrl =
         game.customCoverDataUrl ||
         (matchedVault?.artworkPath
           ? getEmuDeckFileUrl(matchedVault.artworkPath)
           : !hasPrivateToken && matchedGithub?.artworkPath
             ? getGitHubRawFileUrl(githubConfig, matchedGithub.artworkPath)
-            : null);
+            : matchedDrive?.thumbnailLink ?? null);
 
       list.push({
         key: `local_${game.id}`,
@@ -299,12 +318,35 @@ export function SystemCatalogView({
         installedGame: game,
         vaultItem: matchedVault,
         githubItem: matchedGithub,
+        driveItem: matchedDrive,
         pdromsItem: null,
         notes: game.notes || game.headerInfo.details,
       });
     }
 
-    // 2. Online EmuDeck + MAMEdev catalog titles
+    // 2. Connected Google Drive ROMs
+    for (const dItem of gdriveItems) {
+      const normKey = normalizeGameTitleKey(dItem.title || dItem.fileName);
+      if (normKey && seenNorm.has(normKey)) continue;
+      if (normKey) seenNorm.add(normKey);
+
+      const extMatch = dItem.fileName.match(/\.([a-z0-9]+)$/i);
+      list.push({
+        key: `online_gdrive_${dItem.fileId}`,
+        title: dItem.title,
+        extensionLabel: (extMatch?.[1] ?? 'DRIVE').toUpperCase(),
+        sizeBytes: dItem.sizeBytes || null,
+        originalArtUrl: dItem.thumbnailLink ?? null,
+        installedGame: null,
+        vaultItem: null,
+        githubItem: null,
+        driveItem: dItem,
+        pdromsItem: null,
+        notes: `Google Drive · ${dItem.fullPath}`,
+      });
+    }
+
+    // 3. Online EmuDeck + MAMEdev catalog titles
     for (const item of vaultItems) {
       const normKey = normalizeGameTitleKey(item.title || item.fileName);
       if (normKey && seenNorm.has(normKey)) continue;
@@ -322,6 +364,7 @@ export function SystemCatalogView({
         installedGame: null,
         vaultItem: item,
         githubItem: null,
+        driveItem: null,
         pdromsItem: null,
         notes: item.license
           ? `${item.license} · ${item.sourceAttribution ?? item.folderLabel}`
@@ -329,7 +372,7 @@ export function SystemCatalogView({
       });
     }
 
-    // 3. Connected GitHub Repository ROMs
+    // 4. Connected GitHub Repository ROMs
     for (const ghItem of repoItems) {
       const normKey = normalizeGameTitleKey(ghItem.title || ghItem.fileName);
       if (normKey && seenNorm.has(normKey)) continue;
@@ -348,12 +391,13 @@ export function SystemCatalogView({
         installedGame: null,
         vaultItem: null,
         githubItem: ghItem,
+        driveItem: null,
         pdromsItem: null,
         notes: `GitHub · ${githubConfig.owner}/${githubConfig.repo} (${ghItem.path})`,
       });
     }
 
-    // 4. Live PDRoms online archive items
+    // 5. Live PDRoms online archive items
     for (const pItem of pdromsItems) {
       const cleanTitle = cleanOnlineFeedTitle(pItem.title);
       const normKey = normalizeGameTitleKey(cleanTitle);
@@ -369,6 +413,7 @@ export function SystemCatalogView({
         installedGame: null,
         vaultItem: null,
         githubItem: null,
+        driveItem: null,
         pdromsItem: pItem,
         notes: pItem.description || `PDRoms Public-Domain Archive (${system.shortName})`,
       });
@@ -377,6 +422,7 @@ export function SystemCatalogView({
     list.sort((a, b) => a.title.localeCompare(b.title));
     return list;
   }, [
+    driveItems,
     emuItems,
     githubConfig,
     githubItems,
@@ -411,6 +457,19 @@ export function SystemCatalogView({
     setOnlineError(null);
 
     try {
+      if (entry.driveItem) {
+        if (!driveAccessToken) {
+          onDriveAuthExpired?.('Sign in with Google Drive in Catalog to stream this title.');
+          throw new Error('Sign in with Google Drive to stream this title.');
+        }
+        const { game, romBytes } = await streamGoogleDriveRom(
+          entry.driveItem,
+          driveAccessToken,
+        );
+        onLaunchOnlineGame(game, romBytes);
+        return;
+      }
+
       if (entry.vaultItem) {
         const { game, romBytes } = await streamEmuDeckItem(entry.vaultItem);
         onLaunchOnlineGame(game, romBytes);
@@ -456,6 +515,9 @@ export function SystemCatalogView({
         onLaunchOnlineGame(onlineGame, romBytes);
       }
     } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        onDriveAuthExpired?.(err.message);
+      }
       setOnlineError(
         err instanceof Error
           ? err.message

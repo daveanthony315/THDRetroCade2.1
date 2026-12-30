@@ -70,6 +70,23 @@ import {
   pullAllRomsAndEmulators,
   pullSingleEmulatorCore,
 } from './data/emudeckHomebrew';
+import type { User } from 'firebase/auth';
+import {
+  clearGoogleDriveAccessToken,
+  googleDriveLogout,
+  googleDriveSignIn,
+  initGoogleDriveAuth,
+} from './auth/googleDriveAuth';
+import {
+  DriveAuthExpiredError,
+  DriveRawEntry,
+  GoogleDriveFolderMeta,
+  GoogleDriveRomItem,
+  loadGoogleDriveFolderId,
+  saveGoogleDriveFolderId,
+  scanGoogleDriveRomLibrary,
+} from './data/googleDrive';
+import { DownloadsSubTab } from './components/DownloadsHubView';
 import retroMuralBg from './assets/retro-mural-bg.jpeg';
 
 type NavTab = 'library' | 'systems' | 'downloads' | 'controllers' | 'cores';
@@ -82,9 +99,8 @@ interface ToastBanner {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('library');
-  const [downloadsSubTab, setDownloadsSubTab] = useState<
-    'emudeck' | 'pdroms' | 'direct_url' | 'github'
-  >('emudeck');
+  const [downloadsSubTab, setDownloadsSubTab] =
+    useState<DownloadsSubTab>('emudeck');
   const [games, setGames] = useState<GameEntry[]>([]);
   const [biosList, setBiosList] = useState<BiosEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -128,6 +144,28 @@ export default function App() {
   const [pullingAll, setPullingAll] = useState(false);
   const [pullingCores, setPullingCores] = useState(false);
   const [pullingCoreSlug, setPullingCoreSlug] = useState<string | null>(null);
+
+  // Google Drive Auth & Online ROM Library state
+  const [driveIsCheckingAuth, setDriveIsCheckingAuth] = useState(true);
+  const [driveNeedsAuth, setDriveNeedsAuth] = useState(true);
+  const [driveIsLoggingIn, setDriveIsLoggingIn] = useState(false);
+  const [driveAuthNotice, setDriveAuthNotice] = useState<string | null>(null);
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
+  const [driveFolderId, setDriveFolderId] = useState<string>(() =>
+    loadGoogleDriveFolderId(),
+  );
+  const [driveFolderMeta, setDriveFolderMeta] =
+    useState<GoogleDriveFolderMeta | null>(null);
+  const [driveRomItems, setDriveRomItems] = useState<GoogleDriveRomItem[]>([]);
+  const [driveOtherFiles, setDriveOtherFiles] = useState<DriveRawEntry[]>([]);
+  const [driveScanning, setDriveScanning] = useState(false);
+  const [driveScanProgress, setDriveScanProgress] = useState<{
+    foldersScanned: number;
+    filesFound: number;
+  } | null>(null);
+  const [driveScanError, setDriveScanError] = useState<string | null>(null);
+  const [driveTruncated, setDriveTruncated] = useState(false);
 
   const [inspectedGameId, setInspectedGameId] = useState<string | null>(null);
   const [activeLaunch, setActiveLaunch] = useState<{
@@ -256,6 +294,148 @@ export default function App() {
     saveGitHubSessionToken(cleaned);
   }, []);
 
+  const handleDriveAuthExpired = useCallback(
+    (message?: string) => {
+      clearGoogleDriveAccessToken();
+      setDriveAccessToken(null);
+      setDriveNeedsAuth(true);
+      setDriveAuthNotice(
+        message ||
+          'Your Google Drive session expired. Sign in with Google again to continue.',
+      );
+      notify('Google Drive session expired — please sign in again.', 'warning');
+    },
+    [notify],
+  );
+
+  const scanConnectedDriveFolder = useCallback(
+    async (folderId: string, token: string, announce = false) => {
+      setDriveScanning(true);
+      setDriveScanError(null);
+      setDriveScanProgress({ foldersScanned: 0, filesFound: 0 });
+      try {
+        const result = await scanGoogleDriveRomLibrary(
+          folderId,
+          token,
+          (progress) => setDriveScanProgress(progress),
+        );
+        setDriveFolderMeta(result.rootFolder);
+        setDriveRomItems(result.romItems);
+        setDriveOtherFiles(result.otherFiles);
+        setDriveTruncated(result.truncated);
+        if (announce) {
+          notify(
+            `Google Drive "${result.rootFolder.name}": ${result.romItems.length} ROM${result.romItems.length === 1 ? '' : 's'} ready to stream online.`,
+            result.romItems.length > 0 ? 'success' : 'info',
+          );
+        }
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          handleDriveAuthExpired(err.message);
+          return;
+        }
+        setDriveScanError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to read Google Drive folder right now.',
+        );
+      } finally {
+        setDriveScanning(false);
+      }
+    },
+    [handleDriveAuthExpired, notify],
+  );
+
+  useEffect(() => {
+    const unsubscribe = initGoogleDriveAuth(
+      (signedInUser, token) => {
+        setDriveUser(signedInUser);
+        setDriveAccessToken(token);
+        setDriveNeedsAuth(false);
+        setDriveIsCheckingAuth(false);
+      },
+      () => {
+        setDriveUser(null);
+        setDriveAccessToken(null);
+        setDriveNeedsAuth(true);
+        setDriveIsCheckingAuth(false);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!driveAccessToken || driveNeedsAuth) return;
+    void scanConnectedDriveFolder(driveFolderId, driveAccessToken, true);
+  }, [driveAccessToken, driveFolderId, driveNeedsAuth, scanConnectedDriveFolder]);
+
+  const handleDriveSignIn = useCallback(async () => {
+    setDriveIsLoggingIn(true);
+    setDriveAuthNotice(null);
+    setDriveScanError(null);
+    try {
+      const result = await googleDriveSignIn();
+      setDriveUser(result.user);
+      setDriveAccessToken(result.accessToken);
+      setDriveNeedsAuth(false);
+      notify('Connected Google Drive — scanning shared ROM folder...', 'info');
+    } catch (err) {
+      console.error('Google Drive sign-in error:', err);
+      setDriveAuthNotice(
+        'Sign-in was cancelled or blocked. Please allow pop-ups and try again.',
+      );
+    } finally {
+      setDriveIsLoggingIn(false);
+    }
+  }, [notify]);
+
+  const handleDriveSignOut = useCallback(async () => {
+    await googleDriveLogout();
+    setDriveUser(null);
+    setDriveAccessToken(null);
+    setDriveNeedsAuth(true);
+    setDriveFolderMeta(null);
+    setDriveRomItems([]);
+    setDriveOtherFiles([]);
+    setDriveScanError(null);
+    setDriveTruncated(false);
+    notify('Disconnected Google Drive.', 'info');
+  }, [notify]);
+
+  const handleChangeDriveFolderId = useCallback(
+    (nextFolderId: string) => {
+      const clean = nextFolderId.trim();
+      if (!clean) return;
+      setDriveFolderId(clean);
+      saveGoogleDriveFolderId(clean);
+      setDriveFolderMeta(null);
+      setDriveRomItems([]);
+      setDriveOtherFiles([]);
+      notify('Updated Google Drive folder — rescanning ROMs...', 'info');
+    },
+    [notify],
+  );
+
+  const handleRescanDrive = useCallback(async () => {
+    if (!driveAccessToken) {
+      handleDriveAuthExpired('Sign in with Google Drive to scan this folder.');
+      return;
+    }
+    await scanConnectedDriveFolder(driveFolderId, driveAccessToken, true);
+  }, [
+    driveAccessToken,
+    driveFolderId,
+    handleDriveAuthExpired,
+    scanConnectedDriveFolder,
+  ]);
+
+  const handleOpenGoogleDriveTab = useCallback(() => {
+    setInstallerOpen(false);
+    setDownloadsSubTab('google_drive');
+    setActiveTab('downloads');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   useEffect(() => {
     let active = true;
     void fetchGitHubRepoRomCatalog(githubConfig, githubToken)
@@ -310,6 +490,9 @@ export default function App() {
         fetchGitHubRepoRomCatalog(githubConfig, githubToken).catch(
           () => githubRomItems,
         ),
+        driveAccessToken && !driveNeedsAuth
+          ? scanConnectedDriveFolder(driveFolderId, driveAccessToken, false)
+          : Promise.resolve(),
       ]);
       setOnlineCatalog(syncRes.catalog);
       setCoresStatus(syncRes.cores);
@@ -328,7 +511,17 @@ export default function App() {
     } finally {
       setPullingAll(false);
     }
-  }, [githubConfig, githubRomItems, githubToken, notify, pullingAll]);
+  }, [
+    driveAccessToken,
+    driveFolderId,
+    driveNeedsAuth,
+    githubConfig,
+    githubRomItems,
+    githubToken,
+    notify,
+    pullingAll,
+    scanConnectedDriveFolder,
+  ]);
 
   const handlePullAllCores = useCallback(async () => {
     if (pullingCores || pullingAll) return;
@@ -806,6 +999,9 @@ export default function App() {
           <PocketCabinetShelf
             games={games}
             githubItems={githubRomItems}
+            driveItems={driveRomItems}
+            driveConnected={!driveNeedsAuth && Boolean(driveAccessToken)}
+            onOpenGoogleDrive={handleOpenGoogleDriveTab}
             onlineCatalogItems={onlineCatalog?.items}
             onlineCatalogLoading={onlineCatalogLoading}
             coresStatus={coresStatus}
@@ -838,6 +1034,9 @@ export default function App() {
             githubConfig={githubConfig}
             githubToken={githubToken}
             githubItems={githubRomItems}
+            driveItems={driveRomItems}
+            driveAccessToken={driveAccessToken}
+            onDriveAuthExpired={handleDriveAuthExpired}
             onlineCatalogItems={onlineCatalog?.items}
             onlineCatalogLoading={onlineCatalogLoading}
             onLaunchGame={handleLaunchGame}
@@ -920,6 +1119,25 @@ export default function App() {
             onLaunchOnlineGame={handleLaunchOnlineGame}
             onExportManifest={handleExportManifest}
             onOpenSettings={() => setActiveTab('cores')}
+            driveIsCheckingAuth={driveIsCheckingAuth}
+            driveNeedsAuth={driveNeedsAuth}
+            driveIsLoggingIn={driveIsLoggingIn}
+            driveAuthNotice={driveAuthNotice}
+            driveUser={driveUser}
+            driveAccessToken={driveAccessToken}
+            driveFolderId={driveFolderId}
+            driveFolderMeta={driveFolderMeta}
+            driveRoms={driveRomItems}
+            driveOtherFiles={driveOtherFiles}
+            driveScanning={driveScanning}
+            driveScanProgress={driveScanProgress}
+            driveScanError={driveScanError}
+            driveTruncated={driveTruncated}
+            onDriveSignIn={handleDriveSignIn}
+            onDriveSignOut={handleDriveSignOut}
+            onChangeDriveFolderId={handleChangeDriveFolderId}
+            onRescanDrive={handleRescanDrive}
+            onDriveAuthExpired={handleDriveAuthExpired}
           />
         )}
       </main>

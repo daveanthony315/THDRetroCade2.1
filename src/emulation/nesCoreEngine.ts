@@ -123,7 +123,8 @@ export class NesCoreSession {
   private nes: NES;
   private imageData: ImageData;
   private buf32: Uint32Array;
-  private pressedNesButtons = new Set<NesButtonKey>();
+  private pressedNesButtonsP1 = new Set<NesButtonKey>();
+  private pressedNesButtonsP2 = new Set<NesButtonKey>();
 
   // Lightweight Web Audio ring buffer
   private audioCtx: AudioContext | null = null;
@@ -210,24 +211,51 @@ export class NesCoreSession {
     }
   }
 
-  public syncControls(activeArcadeControls: Set<ArcadeControl>): void {
+  private syncPlayerPort(
+    player: 1 | 2,
+    activeArcadeControls: Set<ArcadeControl>,
+    prevSet: Set<NesButtonKey>,
+  ): Set<NesButtonKey> {
     const desired = new Set<NesButtonKey>();
     for (const ctrl of activeArcadeControls) {
       const btn = ARCADE_TO_NES_BUTTON[ctrl];
       if (btn !== undefined) desired.add(btn);
     }
 
-    for (const prevBtn of this.pressedNesButtons) {
+    for (const prevBtn of prevSet) {
       if (!desired.has(prevBtn)) {
-        this.nes.buttonUp(1, prevBtn);
+        this.nes.buttonUp(player, prevBtn);
       }
     }
     for (const nextBtn of desired) {
-      if (!this.pressedNesButtons.has(nextBtn)) {
-        this.nes.buttonDown(1, nextBtn);
+      if (!prevSet.has(nextBtn)) {
+        this.nes.buttonDown(player, nextBtn);
       }
     }
-    this.pressedNesButtons = desired;
+    return desired;
+  }
+
+  public syncControls(
+    player1Controls: Set<ArcadeControl>,
+    player2Controls?: Set<ArcadeControl>,
+  ): void {
+    this.pressedNesButtonsP1 = this.syncPlayerPort(
+      1,
+      player1Controls,
+      this.pressedNesButtonsP1,
+    );
+    if (player2Controls) {
+      this.pressedNesButtonsP2 = this.syncPlayerPort(
+        2,
+        player2Controls,
+        this.pressedNesButtonsP2,
+      );
+    } else if (this.pressedNesButtonsP2.size > 0) {
+      for (const prevBtn of this.pressedNesButtonsP2) {
+        this.nes.buttonUp(2, prevBtn);
+      }
+      this.pressedNesButtonsP2.clear();
+    }
   }
 
   public stepFrame(): void {

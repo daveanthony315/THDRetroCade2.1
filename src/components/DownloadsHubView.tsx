@@ -26,11 +26,23 @@ import {
   getEmuDeckFileUrl,
   streamEmuDeckItem,
 } from '../data/emudeckHomebrew';
+import type { User } from 'firebase/auth';
 import { isCoreRunnable } from '../emulation/emulatorCore';
 import { resolveApiUrl } from '../platform/androidBridge';
+import {
+  DriveRawEntry,
+  GoogleDriveFolderMeta,
+  GoogleDriveRomItem,
+} from '../data/googleDrive';
 import { GitHubRepoView } from './GitHubRepoView';
+import { GoogleDriveView } from './GoogleDriveView';
 
-export type DownloadsSubTab = 'emudeck' | 'pdroms' | 'direct_url' | 'github';
+export type DownloadsSubTab =
+  | 'emudeck'
+  | 'google_drive'
+  | 'pdroms'
+  | 'direct_url'
+  | 'github';
 type PdromsFeedKey =
   | 'SNES'
   | 'NES'
@@ -78,6 +90,26 @@ interface DownloadsHubViewProps {
   onLaunchOnlineGame: (game: GameEntry, romBytes: ArrayBuffer) => void;
   onExportManifest: () => void;
   onOpenSettings?: () => void;
+  // Google Drive integration props
+  driveIsCheckingAuth: boolean;
+  driveNeedsAuth: boolean;
+  driveIsLoggingIn: boolean;
+  driveAuthNotice: string | null;
+  driveUser: User | null;
+  driveAccessToken: string | null;
+  driveFolderId: string;
+  driveFolderMeta: GoogleDriveFolderMeta | null;
+  driveRoms: GoogleDriveRomItem[];
+  driveOtherFiles: DriveRawEntry[];
+  driveScanning: boolean;
+  driveScanProgress: { foldersScanned: number; filesFound: number } | null;
+  driveScanError: string | null;
+  driveTruncated: boolean;
+  onDriveSignIn: () => Promise<void>;
+  onDriveSignOut: () => Promise<void>;
+  onChangeDriveFolderId: (nextFolderId: string) => void;
+  onRescanDrive: () => Promise<void>;
+  onDriveAuthExpired: (message?: string) => void;
 }
 
 const PDROMS_TABS: Array<{
@@ -377,6 +409,25 @@ export function DownloadsHubView({
   onLaunchOnlineGame,
   onExportManifest,
   onOpenSettings,
+  driveIsCheckingAuth,
+  driveNeedsAuth,
+  driveIsLoggingIn,
+  driveAuthNotice,
+  driveUser,
+  driveAccessToken,
+  driveFolderId,
+  driveFolderMeta,
+  driveRoms,
+  driveOtherFiles,
+  driveScanning,
+  driveScanProgress,
+  driveScanError,
+  driveTruncated,
+  onDriveSignIn,
+  onDriveSignOut,
+  onChangeDriveFolderId,
+  onRescanDrive,
+  onDriveAuthExpired,
 }: DownloadsHubViewProps) {
   const [subTab, setSubTab] = useState<DownloadsSubTab>(initialSubTab);
 
@@ -646,15 +697,21 @@ export function DownloadsHubView({
 
   return (
     <div className="space-y-3.5">
-      {/* Symmetrical 2x2 Sub-Navigation Tab Grid */}
+      {/* Responsive Source Sub-Navigation Bar */}
       <div
         role="tablist"
-        aria-label="Homebrew download sources"
-        className="grid grid-cols-2 gap-2"
+        aria-label="Online ROM sources"
+        className="grid grid-cols-2 sm:grid-cols-5 gap-2"
       >
         {(
           [
             ['emudeck', 'Online Catalog'],
+            [
+              'google_drive',
+              driveRoms.length > 0
+                ? `Google Drive (${driveRoms.length})`
+                : 'Google Drive',
+            ],
             ['pdroms', 'PDRoms RSS'],
             ['direct_url', 'Direct URL'],
             ['github', 'GitHub Repo'],
@@ -668,7 +725,7 @@ export function DownloadsHubView({
               role="tab"
               aria-selected={active}
               onClick={() => setSubTab(key)}
-              className={`min-h-[40px] px-2.5 py-1.5 text-xs font-bold rounded-xl text-center transition-all ${
+              className={`min-h-[40px] px-2.5 py-1.5 text-xs font-bold rounded-xl text-center transition-all first:col-span-2 sm:first:col-span-1 ${
                 active ? 'tab-3d-active' : 'tab-3d-idle'
               }`}
             >
@@ -677,6 +734,35 @@ export function DownloadsHubView({
           );
         })}
       </div>
+
+      {/* === SUBTAB: GOOGLE DRIVE ONLINE FOLDER === */}
+      {subTab === 'google_drive' && (
+        <GoogleDriveView
+          isCheckingAuth={driveIsCheckingAuth}
+          needsAuth={driveNeedsAuth}
+          isLoggingIn={driveIsLoggingIn}
+          authNotice={driveAuthNotice}
+          user={driveUser}
+          accessToken={driveAccessToken}
+          folderId={driveFolderId}
+          folderMeta={driveFolderMeta}
+          driveRoms={driveRoms}
+          otherFiles={driveOtherFiles}
+          scanning={driveScanning}
+          scanProgress={driveScanProgress}
+          scanError={driveScanError}
+          truncated={driveTruncated}
+          games={games}
+          onSignIn={onDriveSignIn}
+          onSignOut={onDriveSignOut}
+          onChangeFolderId={onChangeDriveFolderId}
+          onRescan={onRescanDrive}
+          onAuthExpired={onDriveAuthExpired}
+          onImportRemoteFile={onImportRemoteFile}
+          onLaunchGame={onLaunchGame}
+          onLaunchOnlineGame={onLaunchOnlineGame}
+        />
+      )}
 
       {/* === SUBTAB 1: ONLINE HOMEBREW CATALOG === */}
       {subTab === 'emudeck' && (

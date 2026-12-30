@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   Globe,
+  HardDrive,
   Heart,
   Home,
   Layers,
@@ -25,6 +26,7 @@ import {
 } from '../data/emudeckHomebrew';
 import { normalizeGameTitleKey } from '../data/gameRepository';
 import { GitHubRomCatalogItem } from '../data/githubRepo';
+import { GoogleDriveRomItem } from '../data/googleDrive';
 import { isCoreRunnable } from '../emulation/emulatorCore';
 
 type ShelfMode = 'arcade' | 'favorites' | 'recent' | 'collections';
@@ -32,6 +34,9 @@ type ShelfMode = 'arcade' | 'favorites' | 'recent' | 'collections';
 interface PocketCabinetShelfProps {
   games: GameEntry[];
   githubItems?: GitHubRomCatalogItem[];
+  driveItems?: GoogleDriveRomItem[];
+  driveConnected?: boolean;
+  onOpenGoogleDrive?: () => void;
   onlineCatalogItems?: EmuDeckHomebrewItem[];
   onlineCatalogLoading?: boolean;
   coresStatus?: CoresStatusResponse | null;
@@ -54,6 +59,9 @@ const SYSTEM_ACCENT_CLASSES = [
 export function PocketCabinetShelf({
   games,
   githubItems = [],
+  driveItems = [],
+  driveConnected = false,
+  onOpenGoogleDrive,
   onlineCatalogItems,
   onlineCatalogLoading,
   coresStatus,
@@ -136,10 +144,18 @@ export function PocketCabinetShelf({
         total += 1;
       }
 
+      for (const driveItem of driveItems) {
+        if (driveItem.systemId !== sys.id) continue;
+        const tKey = normalizeGameTitleKey(driveItem.title || driveItem.fileName);
+        if (tKey && seenKeys.has(tKey)) continue;
+        if (tKey) seenKeys.add(tKey);
+        total += 1;
+      }
+
       counts[sys.id] = total;
     }
     return counts;
-  }, [games, emuItems, githubItems]);
+  }, [games, emuItems, githubItems, driveItems]);
 
   const availableSystems = useMemo(
     () =>
@@ -485,23 +501,38 @@ export function PocketCabinetShelf({
             Stream and play classic retro console and arcade games online.
           </p>
 
-          {onPullAll && (
-            <div className="pt-0.5 flex justify-center">
-              <button
-                type="button"
-                disabled={pullingAll}
-                onClick={() => void onPullAll()}
-                className="rc-cta-cyan min-h-[40px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-bold whitespace-nowrap disabled:opacity-70"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 ${pullingAll ? 'animate-spin' : ''}`}
-                />
-                {pullingAll
-                  ? 'Pulling ROMs & Emulators...'
-                  : coresStatus?.ready
-                    ? 'Sync All ROMs & Emulators'
-                    : 'Pull All ROMs & Emulators'}
-              </button>
+          {(onPullAll || onOpenGoogleDrive) && (
+            <div className="pt-0.5 flex flex-wrap items-center justify-center gap-2.5">
+              {onPullAll && (
+                <button
+                  type="button"
+                  disabled={pullingAll}
+                  onClick={() => void onPullAll()}
+                  className="rc-cta-cyan min-h-[40px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-bold whitespace-nowrap disabled:opacity-70"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 shrink-0 ${pullingAll ? 'animate-spin' : ''}`}
+                  />
+                  {pullingAll
+                    ? 'Pulling ROMs & Emulators...'
+                    : coresStatus?.ready
+                      ? 'Sync All ROMs & Emulators'
+                      : 'Pull All ROMs & Emulators'}
+                </button>
+              )}
+
+              {onOpenGoogleDrive && (
+                <button
+                  type="button"
+                  onClick={onOpenGoogleDrive}
+                  className="retro-btn-cobalt min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-[#72FFF0] hover:text-white whitespace-nowrap"
+                >
+                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                  {driveConnected
+                    ? `Google Drive · ${driveItems.length} ROM${driveItems.length === 1 ? '' : 's'}`
+                    : 'Connect Google Drive'}
+                </button>
+              )}
             </div>
           )}
         </div>

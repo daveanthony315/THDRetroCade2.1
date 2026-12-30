@@ -5,18 +5,19 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import {
-  CoreStatusItem,
-  JsDelivrFileEntry,
   mergeAndDeduplicateCatalogItems,
   parseRetroBrewsFileList,
   RETROBREWS_BY_REPO,
   RETROBREWS_SOURCES,
   summarizePullState,
+} from './src/data/catalogSources.ts';
+import type {
+  CoreStatusItem,
+  JsDelivrFileEntry,
   UnifiedCatalogItem,
-} from './src/data/catalogSources';
-import { SystemId } from './src/domain/game';
+} from './src/data/catalogSources.ts';
+import type { SystemId } from './src/domain/game.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,79 +88,79 @@ const PDROMS_FEEDS: Record<
   SNES: {
     slug: 'super-nintendo-snes-super-famicom',
     label: 'Super Nintendo (SNES)',
-    systemId: SystemId.SNES,
+    systemId: 'SNES' as SystemId,
     folder: 'snes',
   },
   NES: {
     slug: 'nintendo-entertainment-system-nes-famicom',
     label: 'NES / Famicom',
-    systemId: SystemId.NES,
+    systemId: 'NES' as SystemId,
     folder: 'nes',
   },
   GENESIS: {
     slug: 'sega-genesis-megadrive',
     label: 'Sega Genesis / Mega Drive',
-    systemId: SystemId.GENESIS,
+    systemId: 'GENESIS' as SystemId,
     folder: 'genesis',
   },
   GB: {
     slug: 'nintendo-game-boy-gb-gbc',
     label: 'Game Boy',
-    systemId: SystemId.GB,
+    systemId: 'GB' as SystemId,
     folder: 'gb',
   },
   GBC: {
     slug: 'nintendo-game-boy-gb-gbc',
     label: 'Game Boy Color',
-    systemId: SystemId.GBC,
+    systemId: 'GBC' as SystemId,
     folder: 'gbc',
   },
   GAMEBOY: {
     slug: 'nintendo-game-boy-gb-gbc',
     label: 'Game Boy / Color',
-    systemId: SystemId.GB,
+    systemId: 'GB' as SystemId,
     folder: 'gb',
   },
   GBA: {
     slug: 'nintendo-game-boy-advance-gba',
     label: 'Game Boy Advance',
-    systemId: SystemId.GBA,
+    systemId: 'GBA' as SystemId,
     folder: 'gba',
   },
   GAMEGEAR: {
     slug: 'sega-game-gear',
     label: 'Sega Game Gear',
-    systemId: SystemId.GAMEGEAR,
+    systemId: 'GAMEGEAR' as SystemId,
     folder: 'gamegear',
   },
   PLAYSTATION: {
     slug: 'sony-playstation-ps1',
     label: 'Sony PlayStation',
-    systemId: SystemId.PLAYSTATION,
+    systemId: 'PLAYSTATION' as SystemId,
     folder: 'playstation',
   },
   ATARILYNX: {
     slug: 'atari-lynx',
     label: 'Atari Lynx',
-    systemId: SystemId.ATARILYNX,
+    systemId: 'ATARILYNX' as SystemId,
     folder: 'atarilynx',
   },
   NGPC: {
     slug: 'snk-neo-geo-pocket-ngp-ngpc',
     label: 'Neo Geo Pocket Color',
-    systemId: SystemId.NGPC,
+    systemId: 'NGPC' as SystemId,
     folder: 'ngpc',
   },
   PCENGINE: {
     slug: 'nec-turbografx-16-pc-engine',
     label: 'PC Engine / TurboGrafx-16',
-    systemId: SystemId.PCENGINE,
+    systemId: 'PCENGINE' as SystemId,
     folder: 'pcengine',
   },
   ARCADE: {
     slug: 'arcade',
     label: 'Arcade',
-    systemId: SystemId.ARCADE,
+    systemId: 'ARCADE' as SystemId,
     folder: 'arcade',
   },
 };
@@ -827,15 +828,15 @@ async function startServer() {
     string,
     { label: string; systemId: SystemId }
   > = {
-    snes: { label: 'SNES', systemId: SystemId.SNES },
-    nes: { label: 'NES', systemId: SystemId.NES },
-    genesis: { label: 'Genesis', systemId: SystemId.GENESIS },
-    gb: { label: 'Game Boy', systemId: SystemId.GB },
-    gbc: { label: 'GBC', systemId: SystemId.GBC },
-    gba: { label: 'GBA', systemId: SystemId.GBA },
-    mastersystem: { label: 'Master System', systemId: SystemId.GENESIS },
-    gamegear: { label: 'Game Gear', systemId: SystemId.GAMEGEAR },
-    mame: { label: 'MAME Arcade', systemId: SystemId.MAME },
+    snes: { label: 'SNES', systemId: 'SNES' as SystemId },
+    nes: { label: 'NES', systemId: 'NES' as SystemId },
+    genesis: { label: 'Genesis', systemId: 'GENESIS' as SystemId },
+    gb: { label: 'Game Boy', systemId: 'GB' as SystemId },
+    gbc: { label: 'GBC', systemId: 'GBC' as SystemId },
+    gba: { label: 'GBA', systemId: 'GBA' as SystemId },
+    mastersystem: { label: 'Master System', systemId: 'GENESIS' as SystemId },
+    gamegear: { label: 'Game Gear', systemId: 'GAMEGEAR' as SystemId },
+    mame: { label: 'MAME Arcade', systemId: 'MAME' as SystemId },
   };
 
   const EMUDECK_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -1226,7 +1227,7 @@ async function startServer() {
         fileName: `${mame.slug}.zip`,
         folder: 'mame',
         folderLabel: 'MAME Arcade',
-        systemId: SystemId.MAME,
+        systemId: 'MAME' as SystemId,
         sizeBytes: mame.sizeBytes,
         romPath,
         artworkPath: null,
@@ -1414,8 +1415,13 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
 
-  if (process.env.NODE_ENV === 'production') {
-    const distPath = path.resolve(__dirname, 'dist');
+  const distPath = path.resolve(__dirname, 'dist');
+  const runningUnderTsx = process.execArgv.some((arg) => arg.includes('tsx'));
+  const isProductionMode =
+    process.env.NODE_ENV === 'production' ||
+    (!runningUnderTsx && fs.existsSync(path.join(distPath, 'index.html')));
+
+  if (isProductionMode) {
     app.use(express.static(distPath));
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path.startsWith('/api/')) {
@@ -1425,11 +1431,14 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        ws: disableHmr ? false : undefined,
         hmr: disableHmr ? false : { server: httpServer },
+        watch: disableHmr ? null : {},
       },
       plugins: disableHmr
         ? [

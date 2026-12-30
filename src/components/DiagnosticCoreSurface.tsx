@@ -295,15 +295,64 @@ export function DiagnosticCoreSurface({
     surfaceMode === 'nes_core' ||
     surfaceMode === 'libretro_wasm' ||
     surfaceMode === 'diagnostic';
-  // RetroArch/Emscripten captures keyboard & gamepad natively; run JS listener with scroll prevention for NES & Diagnostic
-  const { pressedControls } = useLiveControllerInput(
+  // Poll physical controllers (2.4 GHz wireless, Twin USB dual pads, standard HID) for ALL running cores.
+  // Keep keyboard preventDefault disabled in Libretro WASM so RetroArch handles keyboard natively without double-firing.
+  const {
+    pressedControls,
+    player2Controls,
+    gamepadP1Controls,
+    gamepadP2Controls,
+    connectedGamepads,
+  } = useLiveControllerInput(
     bindings,
-    surfaceMode === 'nes_core' || surfaceMode === 'diagnostic',
+    isRunningCore,
     undefined,
-    true,
+    surfaceMode !== 'libretro_wasm',
   );
   const pressedRef = useRef<Set<ArcadeControl>>(pressedControls);
   pressedRef.current = pressedControls;
+  const player2Ref = useRef<Set<ArcadeControl>>(player2Controls);
+  player2Ref.current = player2Controls;
+  const prevWasmPadP1Ref = useRef<Set<ArcadeControl>>(new Set());
+  const prevWasmPadP2Ref = useRef<Set<ArcadeControl>>(new Set());
+
+  // Forward live P1 & P2 physical gamepad controls (2.4 GHz, Twin USB, Android OTG, Standard HID)
+  // into the active Libretro WASM core via Nostalgist's dual-player virtual input bridge.
+  useEffect(() => {
+    if (surfaceMode !== 'libretro_wasm') {
+      prevWasmPadP1Ref.current = new Set();
+      prevWasmPadP2Ref.current = new Set();
+      return;
+    }
+    const session = wasmSessionRef.current;
+    if (!session) return;
+
+    const prevP1 = prevWasmPadP1Ref.current;
+    for (const ctrl of prevP1) {
+      if (!gamepadP1Controls.has(ctrl)) {
+        session.pressUp(ctrl, 1);
+      }
+    }
+    for (const ctrl of gamepadP1Controls) {
+      if (!prevP1.has(ctrl)) {
+        session.pressDown(ctrl, 1);
+      }
+    }
+    prevWasmPadP1Ref.current = new Set(gamepadP1Controls);
+
+    const prevP2 = prevWasmPadP2Ref.current;
+    for (const ctrl of prevP2) {
+      if (!gamepadP2Controls.has(ctrl)) {
+        session.pressUp(ctrl, 2);
+      }
+    }
+    for (const ctrl of gamepadP2Controls) {
+      if (!prevP2.has(ctrl)) {
+        session.pressDown(ctrl, 2);
+      }
+    }
+    prevWasmPadP2Ref.current = new Set(gamepadP2Controls);
+  }, [surfaceMode, gamepadP1Controls, gamepadP2Controls]);
 
   const displayPrefsRef = useRef(displayPrefs);
   displayPrefsRef.current = displayPrefs;
@@ -637,10 +686,10 @@ export function DiagnosticCoreSurface({
           lastTime = now;
 
           if (!nesPausedRef.current) {
-            // Merge hardware keyboard/gamepad + on-screen Android touch inputs
-            const merged = new Set<ArcadeControl>(pressedRef.current);
-            for (const t of touchControlsRef.current) merged.add(t);
-            session.syncControls(merged);
+            // Merge hardware keyboard/P1 gamepad + on-screen touch inputs, plus dedicated P2 gamepad port
+            const mergedP1 = new Set<ArcadeControl>(pressedRef.current);
+            for (const t of touchControlsRef.current) mergedP1.add(t);
+            session.syncControls(mergedP1, player2Ref.current);
 
             accumulator += dt;
             let steps = 0;
@@ -1727,6 +1776,24 @@ export function DiagnosticCoreSurface({
                 <Layers className="w-3.5 h-3.5" />
                 <span>Saves ({saveSlots.length}/8)</span>
               </button>
+            )}
+
+            {connectedGamepads.length > 0 && (
+              <span
+                title={connectedGamepads
+                  .map((p) => `${p.role.toUpperCase()}: ${p.id}`)
+                  .join('\n')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-400/35 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Gamepad2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {connectedGamepads.some((p) => p.role === 'p2')
+                    ? 'P1 + P2 Pads'
+                    : connectedGamepads.length > 1
+                      ? `${connectedGamepads.length} Pads`
+                      : 'Pad Ready'}
+                </span>
+              </span>
             )}
 
             <button

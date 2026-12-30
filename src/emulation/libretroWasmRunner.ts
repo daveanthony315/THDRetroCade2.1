@@ -54,8 +54,8 @@ export interface LibretroSessionHandle {
   unlockAudio: () => void;
   saveState: () => Promise<{ stateBase64: string; thumbnailDataUrl: string | null }>;
   loadState: (stateBase64: string) => Promise<void>;
-  pressDown: (control: ArcadeControl) => void;
-  pressUp: (control: ArcadeControl) => void;
+  pressDown: (control: ArcadeControl, player?: 1 | 2) => void;
+  pressUp: (control: ArcadeControl, player?: 1 | 2) => void;
   exit: () => Promise<void>;
 }
 
@@ -116,10 +116,60 @@ function browserKeyCodeToRetroArchKey(code: string): string | null {
     return code.slice(3).toLowerCase();
   }
   if (code.startsWith('Digit') && code.length === 6) {
-    return `num${code.slice(5)}`;
+    return `keypad${code.slice(5)}`;
   }
   return null;
 }
+
+const RETROARCH_BUTTON_SUFFIXES: ReadonlyArray<[ArcadeControl, string]> = [
+  [ArcadeControl.DPAD_UP, 'up'],
+  [ArcadeControl.DPAD_DOWN, 'down'],
+  [ArcadeControl.DPAD_LEFT, 'left'],
+  [ArcadeControl.DPAD_RIGHT, 'right'],
+  [ArcadeControl.BUTTON_A, 'a'],
+  [ArcadeControl.BUTTON_B, 'b'],
+  [ArcadeControl.BUTTON_X, 'x'],
+  [ArcadeControl.BUTTON_Y, 'y'],
+  [ArcadeControl.L1, 'l'],
+  [ArcadeControl.R1, 'r'],
+  [ArcadeControl.L2, 'l2'],
+  [ArcadeControl.R2, 'r2'],
+  [ArcadeControl.START, 'start'],
+  [ArcadeControl.SELECT, 'select'],
+];
+
+const PLAYER2_VIRTUAL_KEY_POOL = [
+  'num8',
+  'num2',
+  'num4',
+  'num6',
+  'num1',
+  'num3',
+  'num7',
+  'num9',
+  'num5',
+  'num0',
+  'i',
+  'k',
+  'j',
+  'l',
+  'u',
+  'o',
+  'g',
+  'h',
+  'b',
+  'n',
+  'v',
+  'c',
+  't',
+  'y',
+  'p',
+  'm',
+  'keypad7',
+  'keypad8',
+  'keypad9',
+  'keypad0',
+];
 
 function buildRetroArchInputConfig(
   bindings: ControlBinding[],
@@ -135,32 +185,39 @@ function buildRetroArchInputConfig(
     notification_show_autoconfig: false,
     notification_show_remap_load: false,
     notification_show_config_override_load: false,
+    // Route all physical controllers (2.4 GHz wireless, Twin USB, standard HID) through our
+    // unified JS 60Hz gamepad bridge so custom remaps, POV hats, and P1/P2 swaps work identically.
+    input_joypad_driver: 'null',
+    input_autodetect_enable: false,
   };
 
-  const controlToRa: Partial<Record<ArcadeControl, string>> = {
-    [ArcadeControl.DPAD_UP]: 'input_player1_up',
-    [ArcadeControl.DPAD_DOWN]: 'input_player1_down',
-    [ArcadeControl.DPAD_LEFT]: 'input_player1_left',
-    [ArcadeControl.DPAD_RIGHT]: 'input_player1_right',
-    [ArcadeControl.BUTTON_A]: 'input_player1_a',
-    [ArcadeControl.BUTTON_B]: 'input_player1_b',
-    [ArcadeControl.BUTTON_X]: 'input_player1_x',
-    [ArcadeControl.BUTTON_Y]: 'input_player1_y',
-    [ArcadeControl.L1]: 'input_player1_l',
-    [ArcadeControl.R1]: 'input_player1_r',
-    [ArcadeControl.L2]: 'input_player1_l2',
-    [ArcadeControl.R2]: 'input_player1_r2',
-    [ArcadeControl.START]: 'input_player1_start',
-    [ArcadeControl.SELECT]: 'input_player1_select',
-  };
+  const suffixByControl = new Map<ArcadeControl, string>(
+    RETROARCH_BUTTON_SUFFIXES,
+  );
+  const usedKeys = new Set<string>();
 
   for (const b of bindings) {
-    const raKey = controlToRa[b.control];
+    const suffix = suffixByControl.get(b.control);
     const mapped = browserKeyCodeToRetroArchKey(b.keyboardCode);
-    if (raKey && mapped) {
-      cfg[raKey] = mapped;
+    if (suffix && mapped) {
+      cfg[`input_player1_${suffix}`] = mapped;
+      usedKeys.add(mapped);
     }
   }
+
+  // Assign non-colliding virtual keys to Player 2 so nostalgist.pressDown({ button, player: 2 })
+  // works reliably for Twin USB dual pads and dual 2.4 GHz wireless controllers.
+  const availableP2Keys = PLAYER2_VIRTUAL_KEY_POOL.filter(
+    (k) => !usedKeys.has(k),
+  );
+  let p2Cursor = 0;
+  for (const [, suffix] of RETROARCH_BUTTON_SUFFIXES) {
+    const key = availableP2Keys[p2Cursor++];
+    if (key) {
+      cfg[`input_player2_${suffix}`] = key;
+    }
+  }
+
   return cfg;
 }
 
@@ -534,14 +591,14 @@ export async function launchLibretroWasmSession(options: {
       const blob = base64ToBlob(stateBase64);
       await nostalgist.loadState(blob);
     },
-    pressDown: (control: ArcadeControl) => {
+    pressDown: (control: ArcadeControl, player: 1 | 2 = 1) => {
       unlockAudio();
       const btn = controlToNostalgistButton(control);
-      if (btn) nostalgist.pressDown(btn);
+      if (btn) nostalgist.pressDown({ button: btn, player });
     },
-    pressUp: (control: ArcadeControl) => {
+    pressUp: (control: ArcadeControl, player: 1 | 2 = 1) => {
       const btn = controlToNostalgistButton(control);
-      if (btn) nostalgist.pressUp(btn);
+      if (btn) nostalgist.pressUp({ button: btn, player });
     },
     exit: async () => {
       try {

@@ -1,4 +1,4 @@
-import { SystemId } from '../domain/game';
+import type { SystemId } from '../domain/game.ts';
 
 export type CatalogSourceGroup = 'emudeck' | 'retrobrews' | 'mamedev' | 'pdroms';
 
@@ -32,42 +32,42 @@ export const RETROBREWS_SOURCES: ReadonlyArray<RetroBrewsSourceDef> = [
     repo: 'nes-games',
     folder: 'nes',
     folderLabel: 'NES',
-    systemId: SystemId.NES,
+    systemId: 'NES' as SystemId,
     extensions: ['.nes'],
   },
   {
     repo: 'snes-games',
     folder: 'snes',
     folderLabel: 'SNES',
-    systemId: SystemId.SNES,
+    systemId: 'SNES' as SystemId,
     extensions: ['.sfc', '.smc'],
   },
   {
     repo: 'gbc-games',
     folder: 'gbc',
     folderLabel: 'GBC',
-    systemId: SystemId.GBC,
+    systemId: 'GBC' as SystemId,
     extensions: ['.gbc', '.gb'],
   },
   {
     repo: 'sms-games',
     folder: 'mastersystem',
     folderLabel: 'Master System',
-    systemId: SystemId.GENESIS,
+    systemId: 'GENESIS' as SystemId,
     extensions: ['.sms', '.gg'],
   },
   {
     repo: 'gba-games',
     folder: 'gba',
     folderLabel: 'GBA',
-    systemId: SystemId.GBA,
+    systemId: 'GBA' as SystemId,
     extensions: ['.gba'],
   },
   {
     repo: 'md-games',
     folder: 'genesis',
     folderLabel: 'Genesis',
-    systemId: SystemId.GENESIS,
+    systemId: 'GENESIS' as SystemId,
     extensions: ['.bin', '.smd', '.gen'],
   },
 ];
@@ -149,11 +149,11 @@ export function parseRetroBrewsFileList(
     let folder = source.folder;
     let folderLabel = source.folderLabel;
     if (matchedExt === '.gb') {
-      systemId = SystemId.GB;
+      systemId = 'GB' as SystemId;
       folder = 'gb';
       folderLabel = 'Game Boy';
     } else if (matchedExt === '.gg') {
-      systemId = SystemId.GAMEGEAR;
+      systemId = 'GAMEGEAR' as SystemId;
       folder = 'gamegear';
       folderLabel = 'Game Gear';
     }

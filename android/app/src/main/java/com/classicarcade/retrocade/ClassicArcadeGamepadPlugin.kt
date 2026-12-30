@@ -47,7 +47,8 @@ class ClassicArcadeGamepadPlugin : Plugin(), InputManager.InputDeviceListener {
         val sources = device.sources
         val hasGamepad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
         val hasJoystick = (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-        return !device.isVirtual && (hasGamepad || hasJoystick)
+        val hasDpad = (sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+        return !device.isVirtual && (hasGamepad || hasJoystick || hasDpad)
     }
 
     private fun buildDeviceList(): JSArray {
@@ -104,7 +105,9 @@ class ClassicArcadeGamepadPlugin : Plugin(), InputManager.InputDeviceListener {
         if (!pressed && !released) return false
 
         val keyCode = event.keyCode
-        val isArcadeKey = keyCode in setOf(
+        val isGenericUsbButton =
+            keyCode in KeyEvent.KEYCODE_BUTTON_1..KeyEvent.KEYCODE_BUTTON_12
+        val isArcadeKey = isGenericUsbButton || keyCode in setOf(
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT,
